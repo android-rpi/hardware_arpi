@@ -405,6 +405,18 @@ ndk::ScopedAStatus ComposerClient::setRefreshRateChangedCallbackDebugEnabled(int
     return TO_BINDER_STATUS(HWC2_ERROR_UNSUPPORTED);
 }
 
+ndk::ScopedAStatus ComposerClient::getDisplayConfigurations(
+	int64_t /*display*/, int32_t /*maxFrameIntervalNs*/,
+	std::vector<DisplayConfiguration>* /*configs*/) {
+    DEBUG_FUNC();
+    return TO_BINDER_STATUS(HWC2_ERROR_UNSUPPORTED);
+}
+
+ndk::ScopedAStatus ComposerClient::notifyExpectedPresent(int64_t, const ClockMonotonicTimestamp&,
+                                                         int32_t) {
+    return TO_BINDER_STATUS(HWC2_ERROR_UNSUPPORTED);
+}
+
 void ComposerClient::HalEventCallback::onHotplug(int64_t display, bool connected) {
     DEBUG_FUNC();
     if (connected) {
