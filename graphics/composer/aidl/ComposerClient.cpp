@@ -417,6 +417,25 @@ ndk::ScopedAStatus ComposerClient::notifyExpectedPresent(int64_t, const ClockMon
     return TO_BINDER_STATUS(HWC2_ERROR_UNSUPPORTED);
 }
 
+ndk::ScopedAStatus ComposerClient::getMaxLayerPictureProfiles(int64_t /*display*/,
+                                                              int32_t* /*outMaxProfiles*/) {
+    LOG(ERROR) << "not implemented";
+    return ndk::ScopedAStatus::fromStatus(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus ComposerClient::startHdcpNegotiation(int64_t /*display*/,
+                                                        const drm::HdcpLevels& /*levels*/) {
+    LOG(ERROR) << "not implemented";
+    return ndk::ScopedAStatus::fromStatus(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus ComposerClient::getLuts(int64_t /*display*/, const std::vector<Buffer>& /*buffers*/,
+                                           std::vector<Luts>* /*luts*/) {
+    LOG(ERROR) << "not implemented";
+    return ndk::ScopedAStatus::fromStatus(EX_UNSUPPORTED_OPERATION);
+}
+
+
 void ComposerClient::HalEventCallback::onHotplug(int64_t display, bool connected) {
     DEBUG_FUNC();
     if (connected) {

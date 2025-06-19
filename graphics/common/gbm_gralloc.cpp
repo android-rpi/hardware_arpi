@@ -28,6 +28,7 @@
 #include <utils/Log.h>
 #include <cutils/properties.h>
 #include <sys/errno.h>
+#include <assert.h>
 
 #include <hardware/gralloc1.h>
 

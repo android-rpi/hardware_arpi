@@ -8,10 +8,10 @@ cc_binary {
         "manifest_composer_arpi.xml"
     ],
     shared_libs: [
-        "android.hardware.graphics.composer3-V3-ndk",
+        "android.hardware.graphics.composer3-V4-ndk",
         "android.hardware.graphics.composer@2.1-resources",
         "android.hardware.graphics.composer@2.2-resources",
-        "android.hardware.graphics.common-V5-ndk",
+        "android.hardware.graphics.common-V6-ndk",
         "android.hardware.graphics.common@1.2",
         "android.hardware.graphics.mapper@4.0",
         "libbinder",
