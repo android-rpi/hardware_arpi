@@ -406,10 +406,36 @@ ndk::ScopedAStatus ComposerClient::setRefreshRateChangedCallbackDebugEnabled(int
 }
 
 ndk::ScopedAStatus ComposerClient::getDisplayConfigurations(
-	int64_t /*display*/, int32_t /*maxFrameIntervalNs*/,
-	std::vector<DisplayConfiguration>* /*configs*/) {
+        int64_t display, int32_t /*maxFrameIntervalNs*/,
+        std::vector<DisplayConfiguration>* configs) {
     DEBUG_FUNC();
-    return TO_BINDER_STATUS(HWC2_ERROR_UNSUPPORTED);
+    // Single fixed mode, matching getDisplayConfigs().
+    constexpr int32_t kConfigId = 0;
+    DisplayConfiguration config;
+    int32_t dpiX = 0;
+    int32_t dpiY = 0;
+    const std::pair<DisplayAttribute, int32_t*> attributes[] = {
+            {DisplayAttribute::WIDTH, &config.width},
+            {DisplayAttribute::HEIGHT, &config.height},
+            {DisplayAttribute::VSYNC_PERIOD, &config.vsyncPeriod},
+            {DisplayAttribute::DPI_X, &dpiX},
+            {DisplayAttribute::DPI_Y, &dpiY},
+    };
+    for (const auto& [attribute, value] : attributes) {
+        auto err = mHal->getDisplayAttribute(display, kConfigId, attribute, value);
+        if (err != HWC2_ERROR_NONE) {
+            return TO_BINDER_STATUS(err);
+        }
+    }
+    config.configId = kConfigId;
+    config.configGroup = 0;
+    // DPI attributes are scaled by 1000.
+    config.dpi = DisplayConfiguration::Dpi{dpiX / 1000.0f, dpiY / 1000.0f};
+    config.hdrOutputType = OutputType::SYSTEM;
+    // vrrConfig is left null: this is not a VRR display.
+    configs->clear();
+    configs->push_back(std::move(config));
+    return TO_BINDER_STATUS(HWC2_ERROR_NONE);
 }
 
 ndk::ScopedAStatus ComposerClient::notifyExpectedPresent(int64_t, const ClockMonotonicTimestamp&,
