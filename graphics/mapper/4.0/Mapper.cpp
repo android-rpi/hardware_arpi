@@ -23,6 +23,7 @@
 #include <gralloctypes/Gralloc4.h>
 #include <hardware/gralloc1.h>
 
+#include <drm_fourcc.h>
 #include <drm_handle.h>
 #include <gbm_gralloc.h>
 #include "Mapper.h"
@@ -36,6 +37,7 @@ namespace implementation {
 
 using aidl::android::hardware::graphics::common::Dataspace;
 using aidl::android::hardware::graphics::common::PlaneLayout;
+using aidl::android::hardware::graphics::common::PlaneLayoutComponent;
 using aidl::android::hardware::graphics::common::StandardMetadataType;
 
 Mapper::Mapper() {
@@ -283,138 +285,113 @@ Return<void> Mapper::isSupported(const BufferDescriptorInfo& /*descriptor*/,
 
 #define GRALLOC_ALIGN(value, base) (((value) + ((base)-1)) & ~((base)-1))
 
+static uint32_t get_drm_fourcc(uint32_t format) {
+    switch (format) {
+    case HAL_PIXEL_FORMAT_RGBA_8888:
+        return DRM_FORMAT_ABGR8888;
+    case HAL_PIXEL_FORMAT_RGBX_8888:
+        return DRM_FORMAT_XBGR8888;
+    case HAL_PIXEL_FORMAT_BGRA_8888:
+        return DRM_FORMAT_ARGB8888;
+    case HAL_PIXEL_FORMAT_RGB_565:
+        return DRM_FORMAT_RGB565;
+    case HAL_PIXEL_FORMAT_BLOB:
+        return DRM_FORMAT_R8;
+    case HAL_PIXEL_FORMAT_YCbCr_420_888:
+    case HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED:
+        return DRM_FORMAT_NV12;
+    case HAL_PIXEL_FORMAT_YCrCb_420_SP:
+        return DRM_FORMAT_NV21;
+    case HAL_PIXEL_FORMAT_YV12:
+        return DRM_FORMAT_YVU420;
+    default:
+        return DRM_FORMAT_INVALID;
+    }
+}
+
+static PlaneLayout make_plane(std::vector<PlaneLayoutComponent> components, int64_t offset,
+                              int64_t sampleBits, int64_t stride, int64_t width, int64_t height,
+                              int64_t subsampling) {
+    PlaneLayout layout;
+    layout.components = std::move(components);
+    layout.offsetInBytes = offset;
+    layout.sampleIncrementInBits = sampleBits;
+    layout.strideInBytes = stride;
+    layout.widthInSamples = width;
+    layout.heightInSamples = height;
+    layout.totalSizeInBytes = stride * height;
+    layout.horizontalSubsampling = subsampling;
+    layout.verticalSubsampling = subsampling;
+    return layout;
+}
+
+/* The number and order of planes must match the format from get_drm_fourcc().
+ * YUV offsets and strides must match gbm_lock_ycbcr(). */
 static android::status_t get_plane_layouts(buffer_handle_t handle,
                                 std::vector<PlaneLayout> *layouts) {
-    struct private_handle_t *hnd = (struct private_handle_t *)handle;
-    PlaneLayout layout;
-    /* Y */
+    using namespace android::gralloc4;
+    const struct private_handle_t *hnd = private_handle(handle);
+    const int64_t width = hnd->width;
+    const int64_t height = hnd->height;
+
     switch (hnd->format) {
+    case HAL_PIXEL_FORMAT_RGBA_8888:
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_R, 0, 8},
+                                       {PlaneLayoutComponentType_G, 8, 8},
+                                       {PlaneLayoutComponentType_B, 16, 8},
+                                       {PlaneLayoutComponentType_A, 24, 8}},
+                                      0, 32, hnd->stride, width, height, 1));
+        return android::OK;
+    case HAL_PIXEL_FORMAT_RGBX_8888:
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_R, 0, 8},
+                                       {PlaneLayoutComponentType_G, 8, 8},
+                                       {PlaneLayoutComponentType_B, 16, 8}},
+                                      0, 32, hnd->stride, width, height, 1));
+        return android::OK;
+    case HAL_PIXEL_FORMAT_BGRA_8888:
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_B, 0, 8},
+                                       {PlaneLayoutComponentType_G, 8, 8},
+                                       {PlaneLayoutComponentType_R, 16, 8},
+                                       {PlaneLayoutComponentType_A, 24, 8}},
+                                      0, 32, hnd->stride, width, height, 1));
+        return android::OK;
+    case HAL_PIXEL_FORMAT_RGB_565:
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_B, 0, 5},
+                                       {PlaneLayoutComponentType_G, 5, 6},
+                                       {PlaneLayoutComponentType_R, 11, 5}},
+                                      0, 16, hnd->stride, width, height, 1));
+        return android::OK;
+    case HAL_PIXEL_FORMAT_BLOB:
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_RAW, 0, -1}},
+                                      0, 8, hnd->stride, width, height, 1));
+        return android::OK;
     case HAL_PIXEL_FORMAT_YCbCr_420_888:
     case HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED:
-    case HAL_PIXEL_FORMAT_YCrCb_420_SP:
-        layouts->reserve(3);
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_Y,
- 	                     .offsetInBits = 0}},
-                .offsetInBytes = 0,
-                .sampleIncrementInBits = 8,
-		.strideInBytes = GRALLOC_ALIGN(hnd->width, 16),
-		.widthInSamples = hnd->width,
-		.heightInSamples = hnd->height,
-		.totalSizeInBytes = GRALLOC_ALIGN(hnd->width, 16) * hnd->height,
-                .horizontalSubsampling = 1,
-                .verticalSubsampling = 1};
-	break;
-    case HAL_PIXEL_FORMAT_YV12:
-        layouts->reserve(3);
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_Y,
-                             .offsetInBits = 0}},
-                .offsetInBytes = 0,
-                .sampleIncrementInBits = 8,
-		.strideInBytes = hnd->width,
-		.widthInSamples = hnd->width,
-		.heightInSamples = hnd->height,
-		.totalSizeInBytes = hnd->width * hnd->height,
-                .horizontalSubsampling = 1,
-                .verticalSubsampling = 1};
-	break;
+    case HAL_PIXEL_FORMAT_YCrCb_420_SP: {
+        const bool crFirst = hnd->format == HAL_PIXEL_FORMAT_YCrCb_420_SP;
+        const int64_t stride = GRALLOC_ALIGN(width, 16);
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_Y, 0, 8}},
+                                      0, 8, stride, width, height, 1));
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_CB, crFirst ? 8 : 0, 8},
+                                       {PlaneLayoutComponentType_CR, crFirst ? 0 : 8, 8}},
+                                      stride * height, 16, stride, width / 2, height / 2, 2));
+        return android::OK;
+    }
+    case HAL_PIXEL_FORMAT_YV12: {
+        const int64_t cstride = GRALLOC_ALIGN(width / 2, 16);
+        const int64_t crOffset = width * height;
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_Y, 0, 8}},
+                                      0, 8, width, width, height, 1));
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_CR, 0, 8}},
+                                      crOffset, 8, cstride, width / 2, height / 2, 2));
+        layouts->push_back(make_plane({{PlaneLayoutComponentType_CB, 0, 8}},
+                                      crOffset + cstride * height / 2, 8, cstride,
+                                      width / 2, height / 2, 2));
+        return android::OK;
+    }
     default:
         return android::BAD_VALUE;
     }
-    layouts->push_back(layout);
-
-    /* CR */
-    switch (hnd->format) {
-    case HAL_PIXEL_FORMAT_YCbCr_420_888:
-    case HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED:
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_CR,
-                             .offsetInBits = 0}},
-                .offsetInBytes = GRALLOC_ALIGN(hnd->width, 16) * hnd->height + 1,
-		.sampleIncrementInBits = 16,
-		.strideInBytes = GRALLOC_ALIGN(hnd->width, 16),
-		.widthInSamples = hnd->width / 2,
-		.heightInSamples = hnd->height / 2,
-		.totalSizeInBytes = GRALLOC_ALIGN(hnd->width / 2, 16) * hnd->height / 2,
-                .horizontalSubsampling = 2,
-                .verticalSubsampling = 2};
-	break;
-    case HAL_PIXEL_FORMAT_YCrCb_420_SP:
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_CR,
-                             .offsetInBits = 0}},
-                .offsetInBytes = GRALLOC_ALIGN(hnd->width, 16) * hnd->height,
-		.sampleIncrementInBits = 16,
-		.strideInBytes = GRALLOC_ALIGN(hnd->width, 16),
-		.widthInSamples = hnd->width / 2,
-		.heightInSamples = hnd->height / 2,
-		.totalSizeInBytes = GRALLOC_ALIGN(hnd->width / 2, 16) * hnd->height / 2,
-                .horizontalSubsampling = 2,
-                .verticalSubsampling = 2};
-	break;
-    case HAL_PIXEL_FORMAT_YV12:
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_CR,
-                             .offsetInBits = 0}},
-                .offsetInBytes = hnd->width * hnd->height,
-		.sampleIncrementInBits = 8,
-		.strideInBytes = GRALLOC_ALIGN(hnd->width / 2, 16),
-		.widthInSamples = hnd->width / 2,
-		.heightInSamples = hnd->height / 2,
-		.totalSizeInBytes = GRALLOC_ALIGN(hnd->width / 2, 16) * hnd->height / 2,
-                .horizontalSubsampling = 2,
-                .verticalSubsampling = 2};
-	break;
-    default:
-        return android::BAD_VALUE;
-    }
-    layouts->push_back(layout);
-
-    /* CB */
-    switch (hnd->format) {
-    case HAL_PIXEL_FORMAT_YCbCr_420_888:
-    case HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED:
-        ALOGV("get_plane_layouts() HAL_PIXEL_FORMAT_YCbCr_420_888");
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_CB,
-                             .offsetInBits = 0}},
-                .offsetInBytes = GRALLOC_ALIGN(hnd->width, 16) * hnd->height,
-		.sampleIncrementInBits = 16,
-		.strideInBytes = GRALLOC_ALIGN(hnd->width, 16),
-		.widthInSamples = hnd->width / 2,
-		.heightInSamples = hnd->height / 2,
-		.totalSizeInBytes = GRALLOC_ALIGN(hnd->width / 2, 16) * hnd->height / 2,
-                .horizontalSubsampling = 2,
-                .verticalSubsampling = 2};
-	break;
-    case HAL_PIXEL_FORMAT_YCrCb_420_SP:
-        ALOGV("get_plane_layouts() HAL_PIXEL_FORMAT_YCrCb_420_SP");
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_CB,
-                             .offsetInBits = 0}},
-                .offsetInBytes = GRALLOC_ALIGN(hnd->width, 16) * hnd->height + 1,
-		.sampleIncrementInBits = 16,
-		.strideInBytes = GRALLOC_ALIGN(hnd->width, 16),
-		.widthInSamples = hnd->width / 2,
-		.heightInSamples = hnd->height / 2,
-		.totalSizeInBytes = GRALLOC_ALIGN(hnd->width / 2, 16) * hnd->height / 2,
-                .horizontalSubsampling = 2,
-                .verticalSubsampling = 2};
-	break;
-    case HAL_PIXEL_FORMAT_YV12:
-        ALOGV("get_plane_layouts() HAL_PIXEL_FORMAT_YV12");
-        layout = {.components = {{.type = android::gralloc4::PlaneLayoutComponentType_CB,
-                             .offsetInBits = 0}},
-                .offsetInBytes = hnd->width * hnd->height
-		                + GRALLOC_ALIGN(hnd->width / 2, 16) * hnd->height / 2,
-		.sampleIncrementInBits = 8,
-		.strideInBytes = GRALLOC_ALIGN(hnd->width / 2, 16),
-		.widthInSamples = hnd->width / 2,
-		.heightInSamples = hnd->height / 2,
-		.totalSizeInBytes = GRALLOC_ALIGN(hnd->width / 2, 16) * hnd->height / 2,
-                .horizontalSubsampling = 2,
-                .verticalSubsampling = 2};
-	break;
-    default:
-        return android::BAD_VALUE;
-    }
-    layouts->push_back(layout);
-
-    return android::OK;
 }
 
 Return<void> Mapper::get(void* buffer, const MetadataType& metadataType, get_cb hidl_cb) {
@@ -431,6 +408,26 @@ Return<void> Mapper::get(void* buffer, const MetadataType& metadataType, get_cb 
             err = android::gralloc4::encodeDataspace(Dataspace::UNKNOWN, &encodedMetadata);
 	    break;
 	}
+        case StandardMetadataType::PIXEL_FORMAT_FOURCC: {
+            const uint32_t fourcc = get_drm_fourcc(private_handle(bufferHandle)->format);
+            err = (fourcc == DRM_FORMAT_INVALID)
+                    ? android::BAD_VALUE
+                    : android::gralloc4::encodePixelFormatFourCC(fourcc, &encodedMetadata);
+            break;
+        }
+        case StandardMetadataType::PIXEL_FORMAT_MODIFIER: {
+            // Buffers are shared without a modifier, so every importer (GL, gbm_import(),
+            // composer add_fb()) accesses them as linear.
+            err = android::gralloc4::encodePixelFormatModifier(DRM_FORMAT_MOD_LINEAR,
+                                                               &encodedMetadata);
+            break;
+        }
+        case StandardMetadataType::CHROMA_SITING: {
+            // Mesa requires a value for every format, including RGB.
+            err = android::gralloc4::encodeChromaSiting(
+                    android::gralloc4::ChromaSiting_SitedInterstitial, &encodedMetadata);
+            break;
+        }
         case StandardMetadataType::PLANE_LAYOUTS: {
             std::vector<PlaneLayout> layouts;
             err = get_plane_layouts(bufferHandle, &layouts);
